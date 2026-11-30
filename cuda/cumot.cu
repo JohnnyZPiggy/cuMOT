@@ -153,6 +153,50 @@ cleanup:
     return err == cudaSuccess ? released : err;
 }
 
+__global__ void price_transform(int m, const double *x, const double *y,
+    const double *A, const double *H, int cost, double scale, double *lo, double *hi) {
+    __shared__ double lower[THREADS], upper[THREADS];
+    int j = blockIdx.x, tid = threadIdx.x;
+    double low = INFINITY, high = -INFINITY;
+    for (int i = tid; i < m; i += THREADS) {
+        double d = y[j] - x[i];
+        double t = scale * (cost ? d * d : fabs(d)) - A[i] - H[i] * d;
+        low = fmin(low, t); high = fmax(high, t);
+    }
+    lower[tid] = low; upper[tid] = high;
+    __syncthreads();
+    for (int stride = THREADS / 2; stride; stride /= 2) {
+        if (tid < stride) {
+            lower[tid] = fmin(lower[tid], lower[tid + stride]);
+            upper[tid] = fmax(upper[tid], upper[tid + stride]);
+        }
+        __syncthreads();
+    }
+    if (tid == 0) { lo[j] = lower[0]; hi[j] = upper[0]; }
+}
+
+int cumot_k3(int m, int n, const double *x, const double *y, const double *mu,
+    const double *nu, const double *A, const double *H, int cost, double scale, double *out) {
+    std::vector<double> bounds(2LL * n);
+    double *buf = nullptr, *dx, *dy, *da, *dh, *lo, *hi;
+    cudaError_t err = cudaSuccess;
+    CUDA_CHECK(cudaMalloc(&buf, sizeof(double) * (3LL * m + 3LL * n)));
+    dx = buf; dy = dx + m; da = dy + n; dh = da + m; lo = dh + m; hi = lo + n;
+    CUDA_CHECK(cudaMemcpy(dx, x, m * sizeof(double), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(dy, y, n * sizeof(double), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(da, A, m * sizeof(double), cudaMemcpyHostToDevice));
+    CUDA_CHECK(cudaMemcpy(dh, H, m * sizeof(double), cudaMemcpyHostToDevice));
+    price_transform<<<n, THREADS>>>(m,dx,dy,da,dh,cost,scale,lo,hi);
+    CUDA_CHECK(cudaGetLastError());
+    CUDA_CHECK(cudaMemcpy(bounds.data(), lo, 2LL * n * sizeof(double), cudaMemcpyDeviceToHost));
+    out[0] = out[1] = 0;
+    for (int i = 0; i < m; ++i) { out[0] += mu[i] * A[i]; out[1] += mu[i] * A[i]; }
+    for (int j = 0; j < n; ++j) { out[0] += nu[j] * bounds[j]; out[1] += nu[j] * bounds[n+j]; }
+cleanup:
+    cudaError_t released = cudaFree(buf);
+    return err == cudaSuccess ? released : err;
+}
+
 int cumot_k1(int m, int n, const double *x, const double *y, const double *lm,
     const double *ln, const double *p, const double *q, const double *h,
     int cost, double scale, double eps, double *col, double *row) {
