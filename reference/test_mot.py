@@ -16,7 +16,7 @@ from reference.mot import lp_value, sista, newton_sista, residuals, dual_value, 
 def test_lp(x, y, nu, power, sense, expected):
     x, y, nu = np.array(x), np.array(y), np.array(nu)
     C = np.abs(y - x[:, None]) ** power
-    assert lp_value(x, y, np.ones(len(x)) / len(x), nu, C, sense) == pytest.approx(expected, abs=1e-9)
+    assert lp_value(x, y, np.ones(len(x)) / len(x), nu, C, sense) == pytest.approx(expected, abs=1e-9, rel=0)
 
 
 @pytest.mark.parametrize("eps", [.5, .1])
@@ -31,7 +31,7 @@ def test_solvers(eps):
         value = dual_value(x, y, mu, nu, C, eps, *state)
         assert 0 <= value - 4 / 3 <= eps * np.log(2)
         values.append(value)
-    assert values[0] == pytest.approx(values[1], abs=1e-9)
+    assert values[0] == pytest.approx(values[1], abs=1e-9, rel=0)
 
 
 def test_newton_rows():
@@ -42,4 +42,4 @@ def test_newton_rows():
         b = np.log(np.full(5, .2)) + psi - np.abs(d) / .5
         phi, t = _row_update(d, b, 0.)
         assert abs(np.dot(softmax(b + t * d), d)) <= 1e-12
-        assert np.exp(phi + b + t * d).sum() == pytest.approx(1., abs=1e-12)
+        assert np.exp(phi + b + t * d).sum() == pytest.approx(1., abs=1e-12, rel=0)
