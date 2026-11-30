@@ -40,9 +40,13 @@ def k1(x, y, logmu, lognu, phi, psi, h, cost=0, cost_scale=1., eps=.1):
 
 def k4(x, y, mu, nu, phi, psi, h, cost=0, cost_scale=1., eps=.1):
     args = _state(x, y, mu, nu, phi, psi, h)
-    out = np.empty(4)
+    out = np.empty(7)
     _check(_lib.cumot_k4(len(x), len(y), *args, cost, cost_scale, eps, out))
     return out
+
+
+def cost_scale(x, y, cost):
+    return max(y.max() - x.min(), x.max() - y.min()) ** (1 if cost == 0 else 2)
 
 
 def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10):
@@ -51,12 +55,17 @@ def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10
     if x.shape != (m,) or y.shape != (n,) or mu.shape != (m,) or nu.shape != (n,):
         raise ValueError('Expected one-dimensional support and marginal arrays')
     spread, origin = np.ptp(y), y.min()
+    if spread == 0 or np.any(mu <= 0) or np.any(nu <= 0):
+        raise ValueError("Positive marginals and nonconstant y required")
     power = 1 if cost == 0 else 2
-    scale = np.max(np.abs(y - x[:, None]) ** power)
+    scale = cost_scale(x, y, cost)
     xn, yn = _arrays((x - origin) / spread, (y - origin) / spread)
-    phi, psi, h, out = np.zeros(m), np.zeros(n), np.zeros(m), np.empty(5)
+    phi, psi, h, out = np.zeros(m), np.zeros(n), np.zeros(m), np.empty(8)
     _check(_lib.cumot_sista(m, n, xn, yn, mu, nu, cost, spread ** power / scale,
                           eps / scale, max_sweeps, tol, check_every, phi, psi, h, out))
     out[2] *= spread
     out[3] *= scale
-    return phi, psi, h / spread, out
+    info = dict(zip(('r_row', 'r_col', 'r_mart', 'dual', 'e_row', 'e_col', 'e_mart', 'sweeps'), out))
+    info['sweeps'] = int(info['sweeps'])
+    info['converged'] = bool(max(out[4:7]) <= tol)
+    return phi, psi, h / spread, info

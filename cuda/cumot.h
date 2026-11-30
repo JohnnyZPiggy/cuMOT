@@ -9,11 +9,11 @@ int cumot_k1(int m, int n, const double *x, const double *y,
 int cumot_k4(int m, int n, const double *x, const double *y,
     const double *mu, const double *nu, const double *phi,
     const double *psi, const double *h, int cost, double cost_scale,
-    double eps, double *out4);
+    double eps, double *out7);
 int cumot_sista(int m, int n, const double *x, const double *y,
     const double *mu, const double *nu, int cost, double cost_scale,
     double eps, int max_sweeps, double tol, int check_every,
-    double *phi, double *psi, double *h, double *out5);
+    double *phi, double *psi, double *h, double *out8);
 #ifdef __cplusplus
 }
 #endif

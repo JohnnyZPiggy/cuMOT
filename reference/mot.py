@@ -92,3 +92,11 @@ def newton_sista(x, y, mu, nu, C, eps, sweeps, tol=1e-10):
         if max(residuals(x, y, mu, nu, C, eps, phi, psi, h)) <= tol:
             break
     return phi, psi, h
+
+
+def scaled_residuals(x, y, mu, nu, C, eps, phi, psi, h):
+    pi = _plan(x, y, mu, nu, C, eps, phi, psi, h)
+    d = np.subtract.outer(y, x).T
+    return (np.max(np.abs(pi.sum(axis=1) - mu) / mu),
+            np.max(np.abs(pi.sum(axis=0) - nu) / nu),
+            np.max(np.abs((pi * d).sum(axis=1)) / (mu * np.max(np.abs(d)))))

@@ -2,6 +2,7 @@
 #include <cuda_runtime.h>
 #include <cmath>
 #include <vector>
+#include <algorithm>
 
 constexpr int THREADS = 256;
 struct Summary { double a, s, t; };
@@ -49,24 +50,30 @@ __global__ void pairs(int m, int n, const double *x, const double *y,
 
 __global__ void diagnostics(int m, int n, const double *mu, const double *nu,
     const double *phi, const double *psi, const double *rows, const double *cols,
-    const double *moments, double eps, double *out) {
-    __shared__ double values[5][THREADS];
+    const double *moments, double eps, double diameter, double *out) {
+    __shared__ double values[8][THREADS];
     int tid = threadIdx.x;
-    double rr = 0, rc = 0, rm = 0, total = 0, dual = 0;
+    double rr = 0, rc = 0, rm = 0, total = 0, dual = 0, er = 0, ec = 0, em = 0;
     for (int i = tid; i < m; i += THREADS) {
         rr = fmax(rr, fabs(rows[i] - mu[i]));
         rm = fmax(rm, fabs(moments[i]));
+        er = fmax(er, fabs(rows[i] - mu[i]) / mu[i]);
+        em = fmax(em, fabs(moments[i]) / (mu[i] * diameter));
         total += rows[i]; dual += mu[i] * phi[i];
     }
     for (int j = tid; j < n; j += THREADS) {
+        ec = fmax(ec, fabs(cols[j] - nu[j]) / nu[j]);
         rc = fmax(rc, fabs(cols[j] - nu[j])); dual += nu[j] * psi[j];
     }
     values[0][tid] = rr; values[1][tid] = rc; values[2][tid] = rm;
+    values[5][tid] = er; values[6][tid] = ec; values[7][tid] = em;
     values[3][tid] = total; values[4][tid] = dual;
     __syncthreads();
     for (int stride = THREADS / 2; stride; stride /= 2) {
         if (tid < stride) {
             for (int k = 0; k < 3; ++k)
+                values[k][tid] = fmax(values[k][tid], values[k][tid + stride]);
+            for (int k = 5; k < 8; ++k)
                 values[k][tid] = fmax(values[k][tid], values[k][tid + stride]);
             for (int k = 3; k < 5; ++k) values[k][tid] += values[k][tid + stride];
         }
@@ -74,6 +81,7 @@ __global__ void diagnostics(int m, int n, const double *mu, const double *nu,
     }
     if (tid == 0) {
         for (int k = 0; k < 3; ++k) out[k] = values[k][0];
+        for (int k = 4; k < 7; ++k) out[k] = values[k + 1][0];
         out[3] = eps * (1 + values[4][0] - values[3][0]);
     }
 }
@@ -89,9 +97,11 @@ static int execute(int mode, int m, int n, const double *x, const double *y,
     for (int j = 0; j < n; ++j) ln[j] = mode == 0 ? nu[j] : log(nu[j]);
     double *buf = nullptr, *dx, *dy, *dlm, *dln, *dp, *dq, *dh;
     double *dmu, *dnu, *rows, *cols, *moments, *result;
+    double diameter = std::max(*std::max_element(y, y+n) - *std::min_element(x, x+m),
+                               *std::max_element(x, x+m) - *std::min_element(y, y+n));
     int sweeps = 0;
     cudaError_t err = cudaSuccess;
-    CUDA_CHECK(cudaMalloc(&buf, sizeof(double) * (7LL * m + 5LL * n + 4)));
+    CUDA_CHECK(cudaMalloc(&buf, sizeof(double) * (7LL * m + 5LL * n + 7)));
     dx = buf; dy = dx + m; dlm = dy + n; dln = dlm + m;
     dp = dln + n; dq = dp + m; dh = dq + n;
     dmu = dh + m; dnu = dmu + m; rows = dnu + n;
@@ -126,16 +136,16 @@ static int execute(int mode, int m, int n, const double *x, const double *y,
             CUDA_CHECK(cudaGetLastError());
             pairs<<<m, THREADS>>>(m,n,dx,dy,dlm,dln,dp,dq,dh,cost,scale,eps,1,0,1,rows,moments);
             CUDA_CHECK(cudaGetLastError());
-            diagnostics<<<1, THREADS>>>(m,n,dmu,dnu,dp,dq,rows,cols,moments,eps,result);
+            diagnostics<<<1, THREADS>>>(m,n,dmu,dnu,dp,dq,rows,cols,moments,eps,diameter,result);
             CUDA_CHECK(cudaGetLastError());
-            CUDA_CHECK(cudaMemcpy(out, result, 4 * sizeof(double), cudaMemcpyDeviceToHost));
-            if (mode == 1 || fmax(out[0], fmax(out[1], out[2])) <= tol) break;
+            CUDA_CHECK(cudaMemcpy(out, result, 7 * sizeof(double), cudaMemcpyDeviceToHost));
+            if (mode == 1 || fmax(out[4], fmax(out[5], out[6])) <= tol) break;
         } while (sweeps < max_sweeps);
         if (mode == 2) {
             CUDA_CHECK(cudaMemcpy(phi, dp, m * sizeof(double), cudaMemcpyDeviceToHost));
             CUDA_CHECK(cudaMemcpy(psi, dq, n * sizeof(double), cudaMemcpyDeviceToHost));
             CUDA_CHECK(cudaMemcpy(h, dh, m * sizeof(double), cudaMemcpyDeviceToHost));
-            out[4] = sweeps;
+            out[7] = sweeps;
         }
     }
 cleanup:
