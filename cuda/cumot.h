@@ -10,6 +10,9 @@ int cumot_k4(int m, int n, const double *x, const double *y,
     const double *mu, const double *nu, const double *phi,
     const double *psi, const double *h, int cost, double cost_scale,
     double eps, double *out7);
+int cumot_k3(int m, int n, const double *x, const double *y,
+    const double *mu, const double *nu, const double *A, const double *H,
+    int cost, double cost_scale, double *out2);
 int cumot_sista(int m, int n, const double *x, const double *y,
     const double *mu, const double *nu, int cost, double cost_scale,
     double eps, int max_sweeps, double tol, int check_every,

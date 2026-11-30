@@ -9,8 +9,9 @@ _P = np.ctypeslib.ndpointer(dtype=np.float64, ndim=1, flags='C_CONTIGUOUS')
 _I, _D = ct.c_int, ct.c_double
 _lib.cumot_k1.argtypes = [_I, _I] + [_P] * 7 + [_I, _D, _D, _P, _P]
 _lib.cumot_k4.argtypes = [_I, _I] + [_P] * 7 + [_I, _D, _D, _P]
+_lib.cumot_k3.argtypes = [_I, _I] + [_P] * 6 + [_I, _D, _P]
 _lib.cumot_sista.argtypes = [_I, _I] + [_P] * 4 + [_I, _D, _D, _I, _D, _I] + [_P] * 4
-for _name in ('cumot_k1', 'cumot_k4', 'cumot_sista'):
+for _name in ('cumot_k1', 'cumot_k4', 'cumot_k3', 'cumot_sista'):
     getattr(_lib, _name).restype = _I
 
 
@@ -49,7 +50,25 @@ def cost_scale(x, y, cost):
     return max(y.max() - x.min(), x.max() - y.min()) ** (1 if cost == 0 else 2)
 
 
-def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10):
+def k3(x, y, mu, nu, A, H, cost=0, cost_scale=1.):
+    args = _arrays(x, y, mu, nu, A, H)
+    m, n = len(args[0]), len(args[1])
+    if any(a.shape != (size,) for a, size in zip(args, (m, n, m, n, m, m))):
+        raise ValueError('Incompatible one-dimensional K3 arrays')
+    out = np.empty(2)
+    _check(_lib.cumot_k3(m, n, *args, cost, cost_scale, out))
+    return tuple(out)
+
+
+def price_bounds(x, y, mu, nu, eps, cost=0, **sista_kwargs):
+    phi, _, h, _ = sista(x, y, mu, nu, eps, cost, sense=1, **sista_kwargs)
+    lower = k3(x, y, mu, nu, eps * phi, eps * h, cost)[0]
+    phi, _, h, _ = sista(x, y, mu, nu, eps, cost, sense=-1, **sista_kwargs)
+    upper = k3(x, y, mu, nu, -eps * phi, -eps * h, cost)[1]
+    return lower, upper
+
+
+def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10, sense=1):
     x, y, mu, nu = _arrays(x, y, mu, nu)
     m, n = len(x), len(y)
     if x.shape != (m,) or y.shape != (n,) or mu.shape != (m,) or nu.shape != (n,):
@@ -61,7 +80,7 @@ def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10
     scale = cost_scale(x, y, cost)
     xn, yn = _arrays((x - origin) / spread, (y - origin) / spread)
     phi, psi, h, out = np.zeros(m), np.zeros(n), np.zeros(m), np.empty(8)
-    _check(_lib.cumot_sista(m, n, xn, yn, mu, nu, cost, spread ** power / scale,
+    _check(_lib.cumot_sista(m, n, xn, yn, mu, nu, cost, sense * spread ** power / scale,
                           eps / scale, max_sweeps, tol, check_every, phi, psi, h, out))
     out[2] *= spread
     out[3] *= scale
