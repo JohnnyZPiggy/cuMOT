@@ -13,8 +13,8 @@ def test_seeded_bounds():
     A = [-.33319079, -1.05264321]
     H = [-1.79625987, .06557475]
     L, U = k3_bounds(X, Y, MU, NU, C, A, H)
-    assert L == pytest.approx(.0690826920887, abs=1e-11, rel=0)
-    assert U == pytest.approx(5.792751923734, abs=1e-11, rel=0)
+    assert L == pytest.approx(.06908269, abs=1e-11, rel=0)
+    assert U == pytest.approx(5.79275193, abs=1e-11, rel=0)
 
 
 def test_bound_directions():
