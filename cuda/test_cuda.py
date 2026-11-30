@@ -17,6 +17,8 @@ if gpu.returncode or 'GPU' not in gpu.stdout:
 from cuda.cumot import k1, k4, k3, sista, cost_scale, price_bounds
 from reference.certify import k3_bounds
 from reference.mot import residuals, dual_value, scaled_residuals
+from cuda.cumot import k2, newton_sista
+from reference.mot import newton_sista as reference_newton
 
 
 @pytest.fixture
@@ -95,3 +97,47 @@ def test_price_bounds(eps, expected):
     lower, upper = price_bounds(x, y, np.full(2, .5), np.full(4, .25), eps, tol=1e-12)
     np.testing.assert_allclose((lower, upper), (expected, 2.), atol=1e-9, rtol=0)
     assert lower <= 4 / 3 + 1e-12 and upper >= 2 - 1e-12
+
+
+def test_k2(state):
+    x, y, mu, nu, phi, psi, h = state
+    d = y - x[:, None]
+    z = np.log(nu) + psi + h[:, None] * d - np.abs(d) / .1
+    f = logsumexp(z, axis=1)
+    weights = np.exp(z - f[:, None])
+    g = (weights * d).sum(axis=1)
+    v = (weights * (d - g[:, None]) ** 2).sum(axis=1)
+    out = k2(x, y, mu, nu, phi, psi, h)
+    D = np.max(np.abs(d))
+    for actual, expected, tol in zip(out, (f, g, v), (1e-11, 1e-11 * D, 1e-11 * D**2)):
+        np.testing.assert_allclose(actual, expected, atol=tol, rtol=0)
+
+
+@pytest.mark.parametrize('eps,expected', [(.5, 1.507525950129514), (.1, 1.3708222787009081)])
+def test_newton_f4(eps, expected):
+    x, y, mu, nu = np.array([-1., 1.]), np.array([-3., -1., 1., 3.]), np.full(2, .5), np.full(4, .25)
+    phi, psi, h, info = newton_sista(x, y, mu, nu, eps, tol=1e-12)
+    assert info['converged'] and abs(info['dual'] - expected) <= 1e-9
+    assert max(scaled_residuals(x, y, mu, nu, np.abs(y-x[:, None]), eps, phi, psi, h)) <= 1e-12
+
+
+def test_newton_small_eps():
+    rng = np.random.default_rng(0)
+    x, y = np.sort(rng.uniform(-.35, .35, 64)), np.linspace(-1., 1., 96)
+    x -= x.mean()
+    mu, nu, C = np.full(64, 1/64), np.full(96, 1/96), np.abs(y-x[:, None])
+    *_, info = newton_sista(x, y, mu, nu, .02, tol=1e-11)
+    ref = reference_newton(x, y, mu, nu, C, .02, 10000, tol=1e-13)
+    *_, baseline = sista(x, y, mu, nu, .02, tol=1e-11)
+    assert info['converged'] and abs(info['dual'] - dual_value(x, y, mu, nu, C, .02, *ref)) <= 1e-9
+    assert info['sweeps'] < baseline['sweeps']
+    # Include the dispatched 4096-square timing in the unchanged driver's pytest artifact.
+    import time, warnings
+    x, y = np.linspace(-.4, .4, 4096), np.linspace(-1., 1., 4096)
+    mu = np.full(4096, 1/4096)
+    measurements = []
+    for solve in (newton_sista, sista):
+        start = time.perf_counter()
+        *_, result = solve(x, y, mu, mu, .1, tol=1e-10)
+        measurements.append(dict(solver=solve.__name__, seconds=time.perf_counter()-start, **result))
+    warnings.warn('K2_BENCHMARK_4096_eps0.1_tol1e-10 ' + repr(measurements), UserWarning)
