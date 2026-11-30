@@ -12,7 +12,7 @@ State is three vectors (phi, psi, h); `log pi_ij = phi_i + psi_j + h_i (y_j - x_
 SISTA (Sinkhorn + gradient step on h; Bifronte–Ley–Sylvestre, arXiv 2610.26504) · Newton-SISTA (exact row-wise h update) · BDRS-MOT (Bregman Douglas–Rachford, after Xu–Ma, arXiv 2610.04715) · LP reference (HiGHS, cuPDLP if available).
 
 ## Certification
-Given any (phi, h): psi(y) = min_x [c − phi(x) − h(x)(y − x)] gives an exactly feasible dual of the unregularized MOT, hence a valid (super-hedging) price bound, computed in fp64.
+Given cost-unit hedges (A, H) (from a solver: A = eps·phi, H = eps·h), the column min-transform B⁻(y) = min_x [c − A(x) − H(x)(y − x)] gives an exactly feasible sub-hedging dual and a lower bound L ≤ min-MOT; the max-transform B⁺(y) = max_x [c − A(x) − H(x)(y − x)] gives a super-hedging dual and an upper bound U ≥ max-MOT. A tight U needs its own solve with cost −c (then A = −eps·phi, H = −eps·h). For an exact entropic optimizer the gap is at most eps·log(1/min mu). Bounds are computed in fp64; a formal certificate needs outward-rounded (interval) evaluation. Details: docs/research/certification.md.
 
 ## Milestones
 - **M0** charter, Mentor research notes (spec/ ready), NumPy fp64 reference + HiGHS LP oracle, CPU CI.
