@@ -10,3 +10,10 @@ jobs:
           python-version: '3.12'
       - run: pip install -r requirements-ref.txt
       - run: python -m pytest -q reference
+  cuda-compile:
+    runs-on: ubuntu-latest
+    container: nvidia/cuda:12.4.1-devel-ubuntu22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: make -C cuda
+      - run: test -f cuda/libcumot.so
