@@ -2,17 +2,17 @@
 
 Started 2026-11-30 by Ru Zhang (Scientist). Living log: the Architect loop edits this Issue in place; it is the source of truth (the earlier Claude Doc is a frozen snapshot). Citable snapshots are committed as docs/LOG.md.
 
-**Last updated:** 2026-11-30 17:40 UTC · main `24badb7`
+**Last updated:** 2026-11-30 20:25 UTC · main `a976b8a`
 
 ## Overview
 
-cuMOT builds GPU solvers for discrete entropic martingale optimal transport (MOT) as hand-written CUDA C++ and Triton kernels that share one mathematical spec; on 2026-11-30 M0 is met (charter, accepted spec, fp64 reference with HiGHS oracle, CPU CI all on main) and M1 (first CUDA kernels) has started.
+cuMOT builds GPU solvers for discrete entropic martingale optimal transport (MOT) as hand-written CUDA C++ and Triton kernels that share one mathematical spec; on 2026-11-30 M0 is met (charter, accepted spec, fp64 reference with HiGHS oracle, CPU CI all on main) and M1 is met the same day (fp64 CUDA K1/K4 and SISTA verified on a Colab T4, PR #30); M2 (Triton parity, GPU certification) has started.
 
 | Milestone | Scope | Status on 2026-11-30 |
 | --- | --- | --- |
-| M0 Foundation | Charter, accepted research notes and spec, NumPy fp64 reference with HiGHS LP oracle, CPU CI | Met 2026-11-30: charter #12, notes #13 and #20 (spec/KERNELS.md), VISION fix #22, reference and CI #21; K3 fp64 oracle (#15, PR #23) finishing |
-| M1 CUDA | Kernels K1 and K4, SISTA on GPU, verified on Colab against the reference | Active: #16 started 2026-11-30 17:35 UTC; #17 (CUDA compile CI) queued |
-| M2 Triton and certification | Triton parity, row moments K2 for Newton-SISTA, certified price bounds K3 | Planned |
+| M0 Foundation | Charter, accepted research notes and spec, NumPy fp64 reference with HiGHS LP oracle, CPU CI | Met 2026-11-30: charter #12, notes #13 and #20 (spec/KERNELS.md), VISION fix #22, reference and CI #21; K3 fp64 oracle PR #23 (98eb8ef); log snapshot docs/LOG.md PR #26 (f89bd37) |
+| M1 CUDA | Kernels K1 and K4, SISTA on GPU, verified on Colab against the reference | Met 2026-11-30: PR #30 (d9340c5), 13 tests PASS on Colab Tesla T4; CUDA compile CI PR #34 (910b743); audit fixes A-001 to A-004 to the M1 host wrapper and stopping rule in #36 |
+| M2 Triton and certification | Triton parity, row moments K2 for Newton-SISTA, certified price bounds K3 | Active: #36 (audit fixes). Queued behind #36: #28 (Triton fp64 parity), #31 (GPU sweep T4/L4/A100), #32 (CUDA K3 bounds); #33 (Triton K3); K2 acceptance rule under revision (#18); Colab CLI unavailable to the Engineer since 19:52 UTC |
 | M3 Third solver and benchmarks | BDRS-MOT or matrix-free PDHG (Scientist chooses), Colab benchmarks, short report | Research open (#4, #8) |
 
 The scope is deliberately small: one period, two marginals, one dimension. After M3 the project stops until the Scientist decides whether to extend it to multi-period or structured MOT. Code and live status: [JohnnyZPiggy/cuMOT](https://github.com/JohnnyZPiggy/cuMOT), Issue #1.
@@ -63,6 +63,9 @@ Every claim carries one status: PROVED (a proof was given and checked), OBSERVED
 | 14 | BDRS-MOT converges (and keeps a factored log state) | CONJECTURE, research blocked | #4 | Open |
 | 15 | Generic O(mn) martingale-preserving rounding of an inexact plan | Research blocked, out of M0-M3 scope | #5 | Open |
 | 16 | One Armijo-safeguarded Newton step per row per sweep (no inner solve) still converges asymptotically; no rate claimed | PROVED (Mentor) + OBSERVED (Architect) | #8 | Accepted; reproduced on the 50x100 fixture: same dual value to 2.2e-16, monotone dual, fewer passes than the exact inner solve |
+| 17 | SISTA step h ← h − tau·g after row normalization decreases the dual for every 0 < tau < 8 in unit-spread units (Hoeffding); 8 is sharp; tau = 1/2 kept | PROVED | #18 | Re-derived; 20,000 random rows within bound; independent reviewer: change in F is +1.0e-5 at tau = 8.1 on a two-point row |
+| 18 | Tight upper price: U(c) = −L(−c) with A = −eps·phi(−c), H = −eps·h(−c) | PROVED | #18 | F4 at eps = 0.01: U = 2.0000000 against HiGHS sup 2; min-c potentials give 2.0035 (valid, loose) |
+| 19 | One-step Armijo acceptance test for K2 can be evaluated in fp64 | BLOCKED (fails once abs(g) is below about 1e-8·D) | #18 | Independent reviewer: about 22% of row updates fell back over 200 random problems; revision requested |
 
 ## Algorithms
 
@@ -102,6 +105,10 @@ Layout: reference/ (NumPy fp64 oracles and HiGHS LP, tests only), cuda/ (C API, 
 | 2026-11-30 | M1 C API is three flat functions (k1, k4, sista); kernel shape one block per row or column; no tiling or CUDA Graphs before a measured baseline |
 | 2026-11-30 | Upper price comes from a separate solve with cost −c, then K3 with A = −eps·phi, H = −eps·h (#5) |
 | 2026-11-30 | K2 runs exactly one Armijo-safeguarded Newton step per row per sweep (coefficient 1/4, halving from 1), not an inner solve (#8) |
+| 2026-11-30 | C API carries one scalar cost\_scale = L\_y^p/C after the cost enum, so the device evaluates the unit-max cost from unit-spread coordinates (ruling on #16) |
+| 2026-11-30 | M1 stops on raw residuals as reference/mot.py does; scaled residuals arrive with K2/K4 in M2 |
+| 2026-11-30 | GPU K3: one block per column with a running min and max, fp64 weighted sums, run in original units; the upper price reuses SISTA with cost\_scale negated (the −c solve), Issue #32 |
+| 2026-11-30 | Each Colab run uses a committed driver bench/colab\_<task>.py and a JSON manifest (pinned SAE adapter contract) |
 
 ## Experiments and results
 
@@ -142,6 +149,43 @@ The three variants agree to 2.2e-16 and the dual decreases monotonically in all 
 
 With A = (−0.33319079, −1.05264321) and H = (−1.79625987, 0.06557475) as printed, exact rational evaluation gives L = 0.06908269 and U = 5.79275193 (Engineer and Architect, independently); A = H = 0 gives L = 1 and U = 3; 1000 random (A, H) never violate L ≤ 4/3 or U ≥ 2.
 
+### Unit normalization check for the CUDA API (F4, reference.sista to raw residual 1e-10, NumPy 2.5.3, SciPy 1.18.1, Linux CPU, Architect run, Issue #16)
+
+Solving in normalized units (x' = (x − min y)/L\_y, c' = cost\_scale·abs(y'−x')^p with cost\_scale = L\_y^p/C, eps' = eps/C, tau = 1/2) and multiplying the dual by C reproduces the original-unit dual value.
+
+| Cost | eps | D original | D normalized × C | max abs(h − h'/L\_y) |
+| --- | --- | --- | --- | --- |
+| abs | 0.5 | 1.5075259501295142 | 1.507525950129514 | 2.5e-10 |
+| abs | 0.1 | 1.3708222787009081 | 1.3708222787009081 | 2.5e-10 |
+| squared | 0.5 | 4.053137773389804 | 4.053137773389804 | 2.9e-10 |
+| squared | 0.1 | 4.010627554677962 | 4.010627554677962 | 2.9e-10 |
+
+### First GPU run: fp64 CUDA SISTA on Colab (Issue #16, PR #30, Engineer run)
+
+Build and tests pass on the first GPU; the timing is a baseline, not a speed claim.
+
+| Item | Value |
+| --- | --- |
+| Commit | 9888e4b (PR head), merged as d9340c5 |
+| Hardware | Tesla T4, 15360 MiB, compute capability 7.5 |
+| Software | driver 580.82.07, CUDA 13.0 (nvcc 13.0.88), Python 3.13.16, NumPy 2.4.6, SciPy 1.16.3; Triton 3.8.0 installed, unused |
+| Tests | 13 passed (4 CUDA + 9 reference): K1 and K4 vs NumPy at abs 1e-11 on seed 0, 300 × 517; F4 SISTA at eps 0.5 and 0.1 to D within 1e-9 |
+| Timing | m = n = 4096, abs cost, eps 0.1, 200 sweeps: median 3.690 s of 3 after one warm-up, host normalization and transfers included |
+| Compute units | 0.00 shown by the controller (display precision 0.01); month to date about 0 of 200 |
+
+### Price bounds on F4 from the K3 transform (reference.sista to raw residual 1e-10 + reference.certify, NumPy 2.5.3, Linux CPU, Architect run, Issue #32)
+
+Lower bound L from the c solve, upper bound U from the −c solve; HiGHS gives 4/3 and 2. These are the targets for the GPU K3 tests.
+
+| eps | L | 4/3 − L | U | eps·log 2 |
+| --- | --- | --- | --- | --- |
+| 0.5 | 1.269110350622883 | 0.0642 | 2.0 (−2.2e-16) | 0.347 |
+| 0.1 | 1.3217808481824305 | 0.0116 | 2.0 | 0.069 |
+| 0.05 | 1.3275571068262653 | 0.0058 | 2.0 | 0.035 |
+| 0.02 | 1.3310228427305166 | 0.0023 | 2.0 | 0.014 |
+
+The same solve in normalized units (L\_y = 6, C = 4) gives L within 1.3e-10 of the original-unit value at eps 0.5 and 0.1.
+
 ### Bias and certified gap on F3 (Newton-SISTA to residual 1e-13, Issue #5)
 
 | eps | V\_eps − V\_0 | Bound eps × min(H(mu), H(nu)) | V\_0 − L |
@@ -165,10 +209,19 @@ The error grows like 1/eps, as the bound predicts, so small eps forces fp64 or a
 
 ## Role log
 
-Three AI agents split the work under the SAE V3.4 framework, and the Scientist (Ru) decides scope and budget: the Mentor (GPT) does the mathematics, the Architect (Claude) verifies it and dispatches tasks, and the Engineer (Codex) writes and tests the code. Method rules that matter for a paper: the Mentor delivers text only, the Architect never pushes code, the Engineer commits accepted text byte-identically, every PR is reviewed at an exact commit, and every accepted formula was re-checked in fp64 against an independent oracle.
+Four AI agents split the work under the SAE V3.4 framework, and the Scientist (Ru) decides scope and budget: the Mentor (GPT) does the mathematics, the Architect (Claude) verifies it and dispatches tasks, the Engineer (Codex) writes and tests the code, and an independent Auditor (GPT, read-only, Issue #35) checks the Architect's own design and evidence. Method rules that matter for a paper: the Mentor delivers text only, the Architect never pushes code, the Engineer commits accepted text byte-identically, every PR is reviewed at an exact commit, and every accepted formula was re-checked in fp64 against an independent oracle.
 
 | Date (UTC) | Role | Contribution |
 | --- | --- | --- |
+| 2026-11-30 20:25 | Architect (Claude) | Re-verified audit findings A-001 to A-005 and answered each in #35 (A-001 to A-004 acknowledged, all caused by the Architect's #16 instructions; A-005 needs the Scientist); dispatched #36 to fix them and held #28, #31, #32 behind it; merged PR #34 (CUDA compile CI, 910b743) and PR #29 (README and banner, a976b8a) |
+| 2026-11-30 19:52 | Engineer (Codex) | Reported BLOCKED on #28 and #31: the Colab CLI is not available in its scheduled shell; no GPU session, no CU spent, nothing fabricated |
+| 2026-11-30 19:50 | Auditor (GPT) | First audit (AUDIT-20261130-1950Z-BASELINE): O(mn) host allocation for the cost scale, raw instead of scaled stopping residuals, no convergence flag, unguarded degenerate inputs, unprotected main branch |
+| 2026-11-30 19:25 | Engineer (Codex) | Delivered PR #34 (CUDA compile CI job, both jobs green) and the corrected README in PR #29 (SHA-256 matches) |
+| 2026-11-30 19:30 | Architect (Claude) | Accepted and merged PR #30 (fp64 CUDA K1/K4 + SISTA, d9340c5): M1 met; ruled on #27 BLOCKED (the posting path strips image marks, so README now ships with a fix-up script and a SHA-256 target); started #17, #28 and the GPU sweep #31; queued #32 (CUDA K3) and #33 (Triton K3) |
+| 2026-11-30 18:55 | Engineer (Codex) | Delivered PR #30: CUDA K1/K4 + SISTA with cost\_scale, verified on a Colab T4 (13 tests); flagged that the README block's banner line could not render (#27) |
+| 2026-11-30 18:25 | Architect (Claude) | Merged PR #23 (K3 fp64 oracle, 98eb8ef) and PR #26 (docs/LOG.md snapshot, f89bd37); ruled on #16 BLOCKED (cost\_scale, Colab driver files); reviewed the #18 spec revision with an independent agent (tau and −c accepted, K2 Armijo rule sent back); queued #28 (Triton parity) |
+| 2026-11-30 17:46 | Engineer (Codex) | Blocked #16 on a real gap: normalized coordinates give cost c/L\_y, not c/C, and the Colab adapter needs a committed manifest |
+| 2026-11-30 17:36 | Mentor (GPT) | Revised spec/KERNELS.md for #18: SISTA descent for tau < 8, one-step Armijo K2, K3 −c sign, fp32 test matrix |
 | 2026-11-30 17:40 | Architect (Claude) | Created this GitHub log from the Claude Doc; accepted the Newton-SISTA part of #8 after an independent inexact-Newton run; started #16 (CUDA SISTA) |
 | 2026-11-30 17:20 | Architect (Claude) | Reviewed and squash-merged PR #20 (spec/KERNELS.md, numerics v2, certification note; 8b7a951), PR #22 (VISION certification fix; 27a9a61), PR #21 (fp64 reference and CPU CI; 24badb7); ruled on #15: its fixture targets were wrong (Architect error) |
 | 2026-11-30 16:49 | Engineer (Codex) | Opened PR #23 (K3 fp64 oracle) and flagged the inconsistent fixture with an exact-rational check instead of relaxing the tolerance |
@@ -196,6 +249,8 @@ The Scientist's decisions fix scope, phase and budget; times are Zurich time on 
 | 16:03 | The whole monthly Colab allowance (about 200 compute units) may go to cuMOT; hard stop at 190, target at least 120 used once GPU code exists | Scientist |
 | 16:46 | Batch mode: Engineer up to 4 tasks per hour, Mentor hourly, same review rules | Scientist |
 | 17:55 | The paper-notes log lives on GitHub (this Issue plus docs/LOG.md snapshots), not in a Claude Doc | Scientist |
+| 20:46 | An independent GPT Auditor checks the Architect's design and work, read-only, reporting in Issue #35 | Scientist |
+| Pending | Protect main (require PRs and the CI checks reference and cuda-compile), audit A-005 | Scientist |
 | Pending | Choose the M3 algorithm: BDRS-MOT or matrix-free PDHG | Scientist, after #4 and #8 |
 | Pending | After M3: continue to multi-period or structured MOT, or stop | Scientist |
 
@@ -214,6 +269,16 @@ Two open questions gate the milestones: whether BDRS-MOT converges (the M3 choic
 - How tight is the certified bound at finite residuals? The proof covers exact entropic optimisers; a formal certificate needs outward-rounded or interval arithmetic, which is not planned yet (#5).
 - Is there a cheap O(mn) rounding that returns a feasible martingale plan, giving a certified primal value? Blocked and outside M0 to M3 (#5).
 
+### Audit findings
+
+| ID | Severity | Finding | Status | Response | Carrying task |
+| --- | --- | --- | --- | --- | --- |
+| A-001 | P1 | Host wrapper builds an m × n array to get the cost scale C | Acknowledged (exact O(m + n) formula verified on 4000 cases) | #35 comment 7290678012 | #36 |
+| A-002 | P1 | CUDA stops on raw residuals, spec says scaled e_r, e_c, e_m | Acknowledged (raw 1.6e-10 vs scaled 5.3e-5 on a non-uniform fixture) | #35 comment 7290678397 | #36 |
+| A-003 | P1 | sista returns no explicit convergence flag | Acknowledged | #35 comment 7290678760 | #36 |
+| A-004 | P2 | Constant y or zero cost scale divides by zero | Acknowledged | #35 comment 7290679098 | #36 |
+| A-005 | P1 | main has no branch protection or ruleset (revalidated 20:20 UTC) | Needs Scientist | #35 comment 7290679979 | none (repository setting) |
+
 ### Risks
 
 - GPU performance is unmeasured, so every cost figure is a hypothesis; at m = n = 1e5 one pass is 1e10 pair evaluations, not yet demonstrated.
@@ -222,9 +287,12 @@ Two open questions gate the milestones: whether BDRS-MOT converges (the M3 choic
 
 ### Negative results
 
+- The Architect's #16 instructions produced two design errors that reached main in M1: a dense O(mn) host computation of the cost scale, and stopping on raw instead of scaled residuals. The independent Auditor found both (#35); a fixture with masses 1e-6 shows raw 1.6e-10 against scaled 5.3e-5.
+
 - The first VISION draft said the minimum transform is a super-hedging upper bound; it is a lower bound (corrected in #14).
 - A dispatched test (#15) printed A and H rounded to 8 decimals but kept targets computed from full precision; the Engineer caught the 2e-9 mismatch. Fixture values are now given exactly for the printed inputs.
 - Projecting row by row onto both marginals and the martingale constraint fails: the column marginal is off by up to 0.2387 (#3).
+- The one-step Armijo test for K2 cannot be resolved in fp64 near convergence: the predicted decrease g²/(2v) drops below the rounding of f once abs(g) is below about 1e-8·D (#18, independent review); a derivative or bracket test is needed there.
 - On F4 with cost abs(y−x) the max transform of the min-problem potentials happens to converge, but an independent review found a normalised gap of 0.187 with a non-symmetric cubic cost, so a tight interval needs two solves (#5).
 
 ## Paper notes
@@ -258,11 +326,13 @@ The mathematics, review and code were produced by three AI agents (GPT as Mentor
 
 ## Reproducibility index
 
-Everything reported so far can be rerun from the repository at commit 24badb7 plus the seeds below; GPU entries will add hardware and software versions as they appear.
+Everything reported so far can be rerun from the repository at commit f89bd37 plus the seeds below; GPU entries will add hardware and software versions as they appear.
 
 | Item | Value | Source |
 | --- | --- | --- |
-| Repository | [JohnnyZPiggy/cuMOT](https://github.com/JohnnyZPiggy/cuMOT), main at 24badb7 | Issue #1 |
+| Repository | [JohnnyZPiggy/cuMOT](https://github.com/JohnnyZPiggy/cuMOT), main at d9340c5 | Issue #1 |
+| CUDA backend | cuda/ (K1, K4, SISTA; fp64), commit d9340c5; build sm\_75, sm\_80, sm\_89 | PR #30 |
+| K3 oracle | reference/certify.py, commit 98eb8ef; 12 reference tests green | PR #23 |
 | Reference oracle | reference/mot.py (SISTA, Newton-SISTA, HiGHS LP, residuals, dual), commit 24badb7; CI "CPU reference" on Ubuntu, Python 3.12 | PR #21 |
 | Charter commit | 0c6a2a0 (PR #12) | Issue #2 |
 | Research notes in the repository | docs/research/mot-solvers.md, numerics.md (v2), certification.md; spec/KERNELS.md | PR #13, PR #20 |
@@ -270,4 +340,4 @@ Everything reported so far can be rerun from the repository at commit 24badb7 pl
 | Seeds | 152 (2 × 3 SISTA and moment checks), 20261130 (fp32 cancellation, F4 transforms), 1 (50 × 100 Newton against SISTA) | Issues #3, #5, #6, #8 |
 | CPU software | Mentor runs NumPy 2.3.5 and SciPy 1.17.0; Architect runs NumPy 2.5.3 and SciPy 1.18.1 with HiGHS | Issues #5, #6, #8 |
 | Tolerances | fp64 kernel against oracle 1e-11; fp64 final residual 1e-10; fp32 iteration 5e-5 on the stated envelope; proposed, not yet measured on GPU | spec/KERNELS.md (PR #20) |
-| GPU runs | None yet; each will record GPU model, CUDA, driver and Triton versions, compute units used, seed | Colab budget about 200 units per month |
+| GPU runs | 2026-11-30 Tesla T4, driver 580.82.07, CUDA 13.0, 13 tests PASS at 9888e4b, about 0 compute units (month to date about 0 of 200) | PR #30 |
