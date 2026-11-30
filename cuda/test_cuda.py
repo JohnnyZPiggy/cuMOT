@@ -1,0 +1,54 @@
+from pathlib import Path
+import subprocess
+
+import numpy as np
+import pytest
+from scipy.special import logsumexp
+
+if not Path(__file__).with_name('libcumot.so').exists():
+    pytest.skip('libcumot.so not built', allow_module_level=True)
+try:
+    gpu = subprocess.run(['nvidia-smi', '-L'], capture_output=True, text=True)
+except FileNotFoundError:
+    pytest.skip('No NVIDIA driver', allow_module_level=True)
+if gpu.returncode or 'GPU' not in gpu.stdout:
+    pytest.skip('No GPU', allow_module_level=True)
+
+from cuda.cumot import k1, k4, sista
+from reference.mot import residuals, dual_value
+
+
+@pytest.fixture
+def state():
+    rng = np.random.default_rng(0)
+    x, y = np.sort(rng.uniform(-.4, .4, 300)), np.sort(rng.uniform(-1, 1, 517))
+    mu, nu = np.full(300, 1 / 300), np.full(517, 1 / 517)
+    phi, psi, h = rng.normal(size=300), rng.normal(size=517), rng.normal(0, .5, 300)
+    return x, y, mu, nu, phi, psi, h
+
+
+def test_k1(state):
+    x, y, mu, nu, phi, psi, h = state
+    d = y - x[:, None]
+    u = phi[:, None] + psi + h[:, None] * d - np.abs(d) / .1
+    col, row = k1(x, y, np.log(mu), np.log(nu), phi, psi, h)
+    np.testing.assert_allclose(col, logsumexp(np.log(mu)[:, None] + u, axis=0), atol=1e-11, rtol=0)
+    np.testing.assert_allclose(row, logsumexp(np.log(nu) + u, axis=1), atol=1e-11, rtol=0)
+
+
+def test_k4(state):
+    x, y, mu, nu, phi, psi, h = state
+    args = x, y, mu, nu, np.abs(y - x[:, None]), .1, phi, psi, h
+    expected = (*residuals(*args), dual_value(*args))
+    np.testing.assert_allclose(k4(x, y, mu, nu, phi, psi, h), expected, atol=1e-11, rtol=0)
+
+
+@pytest.mark.parametrize('eps,expected', [(.5, 1.5075259501295), (.1, 1.3708222787009)])
+def test_sista(eps, expected):
+    x, y, mu, nu = np.array([-1., 1.]), np.array([-3., -1., 1., 3.]), np.full(2, .5), np.full(4, .25)
+    phi, psi, h, out = sista(x, y, mu, nu, eps, tol=1e-12)
+    args = x, y, mu, nu, np.abs(y - x[:, None]), eps, phi, psi, h
+    assert max(residuals(*args)) <= 1e-10
+    assert abs(out[3] - expected) <= 1e-9
+    np.testing.assert_allclose(out[:3], residuals(*args), atol=1e-11, rtol=0)
+    assert abs(out[3] - dual_value(*args)) <= 1e-11
