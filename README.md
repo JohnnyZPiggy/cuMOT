@@ -1,15 +1,15 @@
 <div align="center">
 
-`` &lt;img src="docs/assets/cumot-banner.svg" alt="cuMOT — martingale optimal transport on the GPU" width="760"&gt; ``
+<img src="docs/assets/cumot-banner.svg" alt="cuMOT — martingale optimal transport on the GPU" width="760">
 
 **Model-free price bounds, solved on the GPU, with a certificate.**
 
-[[CI](https://github.com/JohnnyZPiggy/cuMOT/actions/workflows/ci.yml/badge.svg)](https://github.com/JohnnyZPiggy/cuMOT/actions/workflows/ci.yml)
-[Status](https://img.shields.io/badge/status-M1%20CUDA-blue)
-[CUDA](https://img.shields.io/badge/CUDA%20C%2B%2B-sm__75%20%7C%20sm__80%20%7C%20sm__89-76b900)
-[Triton](https://img.shields.io/badge/Triton-planned-lightgrey)
-[Python](https://img.shields.io/badge/python-3.12%20%28CI%29-blue)
-[[License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![CI](https://github.com/JohnnyZPiggy/cuMOT/actions/workflows/ci.yml/badge.svg)](https://github.com/JohnnyZPiggy/cuMOT/actions/workflows/ci.yml)
+![Status](https://img.shields.io/badge/status-M2%20Triton%20%2B%20certification-blue)
+![CUDA](https://img.shields.io/badge/CUDA%20C%2B%2B-sm__75%20%7C%20sm__80%20%7C%20sm__89-76b900)
+![Triton](https://img.shields.io/badge/Triton-in%20progress-orange)
+![Python](https://img.shields.io/badge/python-3.12%20%28CI%29-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 [Vision and milestones](docs/VISION.md) ·
 [Kernel spec](spec/KERNELS.md) ·
@@ -32,18 +32,18 @@ cuMOT solves discrete **martingale optimal transport** (MOT): given the distribu
 
 ## Status
 
-cuMOT is small on purpose: one period, two marginals, one dimension. No GPU result exists yet; numbers below are fp64 CPU runs.
+cuMOT is small on purpose: one period, two marginals, one dimension. The fp64 CUDA SISTA solver matches the reference on a Colab T4 ([#30](https://github.com/JohnnyZPiggy/cuMOT/pull/30)); there are no speed claims yet, and the numbers below are fp64 CPU runs.
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M0** Foundation | Charter, research notes, kernel spec, fp64 reference with HiGHS LP oracle, CPU CI | ✅ done (2026-11-30) |
-| **M1** CUDA | K1 + K4 and SISTA on GPU, verified on Colab against the reference | 🔵 in progress |
-| **M2** Triton and certification | Triton parity, K2 Newton-SISTA, K3 certified bounds | ⚪ planned |
+| **M1** CUDA | K1 + K4 and SISTA on GPU, verified on Colab against the reference | ✅ done (2026-11-30) |
+| **M2** Triton and certification | Triton parity, K2 Newton-SISTA, K3 certified bounds | 🔵 in progress |
 | **M3** Third solver and benchmarks | BDRS-MOT or matrix-free PDHG, CUDA vs Triton vs CPU vs LP, short report | ⚪ planned |
 
 ## Quick start (fp64 reference)
 
-The GPU solvers are under construction; the reference solvers run today. From the repository root:
+The reference solvers run on any CPU (the CUDA solver needs `make -C cuda` and a GPU). From the repository root:
 
 ```sh
 pip install -r requirements-ref.txt
@@ -76,7 +76,7 @@ The entropic version adds ε·KL(π ‖ μ⊗ν), and its solution has the form 
 
 | Solver | Idea | Status |
 |---|---|---|
-| SISTA ([Bifronte, Ley, Sylvestre](https://arxiv.org/abs/2610.26504)) | Sinkhorn column and row updates plus a gradient step on h; 2 passes per sweep | Reference done; CUDA in M1 |
+| SISTA ([Bifronte, Ley, Sylvestre](https://arxiv.org/abs/2610.26504)) | Sinkhorn column and row updates plus a gradient step on h; 2 passes per sweep | Reference and CUDA fp64 done; Triton in M2 |
 | Newton-SISTA ([Chen, Conforti, Ren, Wang](https://arxiv.org/abs/2407.14186)) | Exact row-wise update of h by safeguarded Newton | Reference done; GPU in M2 |
 | BDRS-MOT (after [Xu, Ma](https://arxiv.org/abs/2610.04715)) or matrix-free PDHG | Splitting or primal-dual on the unregularised problem | Research (M3) |
 
