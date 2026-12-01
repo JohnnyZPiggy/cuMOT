@@ -48,6 +48,55 @@ __global__ void pairs(int m, int n, const double *x, const double *y,
     }
 }
 
+struct Moments { double a, s, g, v; };
+__device__ Moments combine(Moments a, Moments b) {
+    if (a.s == 0) return b;
+    if (b.s == 0) return a;
+    double top = fmax(a.a,b.a), wa = exp(a.a-top)*a.s, wb = exp(b.a-top)*b.s, s = wa+wb;
+    wa /= s; wb /= s;
+    double delta = b.g-a.g;
+    return {top,s,wa*a.g+wb*b.g,wa*a.v+wb*b.v+wa*wb*delta*delta};
+}
+__global__ void newton_rows(int m, int n, const double *x, const double *y,
+    const double *ln, double *phi, const double *psi, double *h,
+    int cost, double scale, double eps, double diameter, int update, double *out, double *counts) {
+    __shared__ Moments partial[THREADS];
+    int i = blockIdx.x, tid = threadIdx.x;
+    double old = h[i], t = old, g = 0, step = 0;
+    for (int pass = -1; pass <= 60; ++pass) {
+        Moments state = {-INFINITY,0,0,0};
+        for (int j = tid; j < n; j += THREADS) {
+            double d = y[j]-x[i], c = scale*(cost ? d*d : fabs(d));
+            state = combine(state,{ln[j]+psi[j]+t*d-c/eps,1,d,0});
+        }
+        partial[tid] = state;
+        __syncthreads();
+        for (int stride = THREADS/2; stride; stride /= 2) {
+            if (tid < stride) partial[tid] = combine(partial[tid],partial[tid+stride]);
+            __syncthreads();
+        }
+        state = partial[0];
+        double f = state.a+log(state.s);
+        if (tid == 0) {
+            counts[i] += 1;
+            if (!update) { out[i] = f; out[m+i] = state.g; out[2*m+i] = state.v; }
+        }
+        if (!update) break;
+        if (pass == -1) {
+            if (tid == 0) phi[i] = -f;
+            g = state.g;
+            if (fabs(g) <= 1e-13*diameter || state.v == 0) break;
+            double q = -g/state.v;
+            step = copysign(fmin(fabs(q),1e4),q);
+        } else if (state.g == 0 || (state.g < 0) == (g < 0)) {
+            if (tid == 0) { h[i] = t; phi[i] = -f; }
+            break;
+        } else step *= 0.5;
+        t = old+step;
+        __syncthreads();
+    }
+}
+
 __global__ void diagnostics(int m, int n, const double *mu, const double *nu,
     const double *phi, const double *psi, const double *rows, const double *cols,
     const double *moments, double eps, double diameter, double *out) {
@@ -96,16 +145,18 @@ static int execute(int mode, int m, int n, const double *x, const double *y,
     for (int i = 0; i < m; ++i) lm[i] = mode == 0 ? mu[i] : log(mu[i]);
     for (int j = 0; j < n; ++j) ln[j] = mode == 0 ? nu[j] : log(nu[j]);
     double *buf = nullptr, *dx, *dy, *dlm, *dln, *dp, *dq, *dh;
-    double *dmu, *dnu, *rows, *cols, *moments, *result;
+    double *dmu, *dnu, *rows, *cols, *moments, *result, *counts;
+    std::vector<double> host_counts(m);
     double diameter = std::max(*std::max_element(y, y+n) - *std::min_element(x, x+m),
                                *std::max_element(x, x+m) - *std::min_element(y, y+n));
     int sweeps = 0;
     cudaError_t err = cudaSuccess;
-    CUDA_CHECK(cudaMalloc(&buf, sizeof(double) * (7LL * m + 5LL * n + 7)));
+    CUDA_CHECK(cudaMalloc(&buf, sizeof(double) * (11LL * m + 5LL * n + 7)));
     dx = buf; dy = dx + m; dlm = dy + n; dln = dlm + m;
     dp = dln + n; dq = dp + m; dh = dq + n;
     dmu = dh + m; dnu = dmu + m; rows = dnu + n;
-    cols = rows + m; moments = cols + n; result = moments + m;
+    cols = rows + m; moments = cols + n; result = moments + m; counts = result + 3LL*m + 7;
+    CUDA_CHECK(cudaMemset(counts,0,m*sizeof(double)));
     CUDA_CHECK(cudaMemcpy(dx, x, m * sizeof(double), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(dy, y, n * sizeof(double), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(dlm, lm.data(), m * sizeof(double), cudaMemcpyHostToDevice));
@@ -113,7 +164,11 @@ static int execute(int mode, int m, int n, const double *x, const double *y,
     CUDA_CHECK(cudaMemcpy(dp, phi, m * sizeof(double), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(dq, psi, n * sizeof(double), cudaMemcpyHostToDevice));
     CUDA_CHECK(cudaMemcpy(dh, h, m * sizeof(double), cudaMemcpyHostToDevice));
-    if (mode == 0) {
+    if (mode == 4) {
+        newton_rows<<<m,THREADS>>>(m,n,dx,dy,dln,dp,dq,dh,cost,scale,eps,diameter,0,result,counts);
+        CUDA_CHECK(cudaGetLastError());
+        CUDA_CHECK(cudaMemcpy(out,result,3LL*m*sizeof(double),cudaMemcpyDeviceToHost));
+    } else if (mode == 0) {
         pairs<<<n, THREADS>>>(m,n,dx,dy,dlm,dln,dp,dq,dh,cost,scale,eps,0,0,0,cols,moments);
         CUDA_CHECK(cudaGetLastError());
         pairs<<<m, THREADS>>>(m,n,dx,dy,dlm,dln,dp,dq,dh,cost,scale,eps,1,0,0,rows,moments);
@@ -124,10 +179,12 @@ static int execute(int mode, int m, int n, const double *x, const double *y,
         CUDA_CHECK(cudaMemcpy(dmu, mu, m * sizeof(double), cudaMemcpyHostToDevice));
         CUDA_CHECK(cudaMemcpy(dnu, nu, n * sizeof(double), cudaMemcpyHostToDevice));
         do {
-            if (mode == 2 && sweeps < max_sweeps) {
+            if (mode >= 2 && sweeps < max_sweeps) {
                 pairs<<<n, THREADS>>>(m,n,dx,dy,dlm,dln,dp,dq,dh,cost,scale,eps,0,1,0,cols,moments);
                 CUDA_CHECK(cudaGetLastError());
-                pairs<<<m, THREADS>>>(m,n,dx,dy,dlm,dln,dp,dq,dh,cost,scale,eps,1,1,0,rows,moments);
+                if (mode == 3)
+                    newton_rows<<<m,THREADS>>>(m,n,dx,dy,dln,dp,dq,dh,cost,scale,eps,diameter,1,result,counts);
+                else pairs<<<m, THREADS>>>(m,n,dx,dy,dlm,dln,dp,dq,dh,cost,scale,eps,1,1,0,rows,moments);
                 CUDA_CHECK(cudaGetLastError());
                 ++sweeps;
                 if (sweeps % check_every && sweeps < max_sweeps) continue;
@@ -141,11 +198,16 @@ static int execute(int mode, int m, int n, const double *x, const double *y,
             CUDA_CHECK(cudaMemcpy(out, result, 7 * sizeof(double), cudaMemcpyDeviceToHost));
             if (mode == 1 || fmax(out[4], fmax(out[5], out[6])) <= tol) break;
         } while (sweeps < max_sweeps);
-        if (mode == 2) {
+        if (mode >= 2) {
             CUDA_CHECK(cudaMemcpy(phi, dp, m * sizeof(double), cudaMemcpyDeviceToHost));
             CUDA_CHECK(cudaMemcpy(psi, dq, n * sizeof(double), cudaMemcpyDeviceToHost));
             CUDA_CHECK(cudaMemcpy(h, dh, m * sizeof(double), cudaMemcpyDeviceToHost));
             out[7] = sweeps;
+            if (mode == 3) {
+                CUDA_CHECK(cudaMemcpy(host_counts.data(),counts,m*sizeof(double),cudaMemcpyDeviceToHost));
+                out[8] = 0;
+                for (double count : host_counts) out[8] += count;
+            }
         }
     }
 cleanup:
@@ -213,4 +275,15 @@ int cumot_sista(int m, int n, const double *x, const double *y, const double *mu
     const double *nu, int cost, double scale, double eps, int max_sweeps,
     double tol, int check_every, double *p, double *q, double *h, double *out) {
     return execute(2,m,n,x,y,mu,nu,p,q,h,cost,scale,eps,max_sweeps,tol,check_every,out);
+}
+int cumot_newton_sista(int m, int n, const double *x, const double *y, const double *mu,
+    const double *nu, int cost, double scale, double eps, int max_sweeps,
+    double tol, int check_every, double *p, double *q, double *h, double *out) {
+    return execute(3,m,n,x,y,mu,nu,p,q,h,cost,scale,eps,max_sweeps,tol,check_every,out);
+}
+int cumot_k2(int m, int n, const double *x, const double *y, const double *mu,
+    const double *nu, const double *p, const double *q, const double *h,
+    int cost, double scale, double eps, double *out) {
+    return execute(4,m,n,x,y,mu,nu,const_cast<double*>(p),const_cast<double*>(q),
+        const_cast<double*>(h),cost,scale,eps,0,0,1,out);
 }
