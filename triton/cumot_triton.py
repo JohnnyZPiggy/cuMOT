@@ -231,7 +231,7 @@ def _solve(x, y, mu, nu, eps, cost, max_sweeps, tol, check_every, sense, newton)
     out[2] *= spread
     out[3] *= scale
     info = dict(zip(('r_row', 'r_col', 'r_mart', 'dual', 'e_row', 'e_col', 'e_mart'), out))
-    info.update(sweeps=sweeps, converged=bool(max(out[4:]) <= tol))
+    info.update(sweeps=sweeps, converged=bool(np.all(np.isfinite(out[:7])) and max(out[4:]) <= tol))
     if newton:
         info['k2_passes'] = int(counts.cpu().numpy().sum())
     phi, psi, h = [a.cpu().numpy() for a in state[4:]]

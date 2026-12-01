@@ -141,3 +141,11 @@ def test_newton_small_eps():
         *_, result = solve(x, y, mu, mu, .1, tol=1e-10)
         measurements.append(dict(solver=solve.__name__, seconds=time.perf_counter()-start, **result))
     warnings.warn('K2_BENCHMARK_4096_eps0.1_tol1e-10 ' + repr(measurements), UserWarning)
+
+
+@pytest.mark.parametrize('solve', [sista, newton_sista])
+def test_nonfinite_not_converged(solve):
+    phi, psi, h, info = solve(np.array([.5]), np.array([0., 1.]), np.ones(1), np.full(2, .5),
+                              1e-310, max_sweeps=20)
+    assert info['converged'] is False
+    assert not np.all(np.isfinite(np.r_[phi, psi, h, info['dual']]))

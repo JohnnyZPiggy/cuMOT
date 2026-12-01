@@ -111,3 +111,15 @@ def test_newton_small_eps():
     *_, measured = newton_sista(x, y, mu, mu, .1, tol=1e-10)
     warnings.warn('K2_TRITON_4096_eps0.1_tol1e-10 ' + repr(dict(seconds=time.perf_counter()-start, **measured))
                   + f" small_eps_sweeps={info['sweeps']}/{baseline['sweeps']} (Triton/CUDA)", UserWarning)
+
+
+@pytest.mark.parametrize('solve', [sista, newton_sista])
+def test_nonfinite_not_converged(solve):
+    import subprocess
+    subprocess.run(['make', '-C', 'cuda'], check=True, capture_output=True)
+    from cuda import cumot
+    for method in (solve, getattr(cumot, solve.__name__)):
+        phi, psi, h, info = method(np.array([.5]), np.array([0., 1.]), np.ones(1), np.full(2, .5),
+                                  1e-310, max_sweeps=20)
+        assert info['converged'] is False
+        assert not np.all(np.isfinite(np.r_[phi, psi, h, info['dual']]))
