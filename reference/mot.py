@@ -100,3 +100,17 @@ def scaled_residuals(x, y, mu, nu, C, eps, phi, psi, h):
     return (np.max(np.abs(pi.sum(axis=1) - mu) / mu),
             np.max(np.abs(pi.sum(axis=0) - nu) / nu),
             np.max(np.abs((pi * d).sum(axis=1)) / (mu * np.max(np.abs(d)))))
+
+
+def bdrs(x, y, mu, nu, C, eps, sweeps, tol=1e-10):
+    d = np.subtract.outer(y, x).T
+    phi, psi, h = np.zeros(len(x)), np.zeros(len(y)), np.zeros(len(x))
+    for k in range(1, sweeps + 1):
+        phiA, hA = np.array([_row_update(d[i], np.log(nu) + psi - C[i] / eps, h[i])
+                             for i in range(len(x))]).T
+        if max(scaled_residuals(x, y, mu, nu, C, eps, phiA, psi, hA)) <= tol:
+            return phiA, psi, hA, k
+        psi = -logsumexp(np.log(mu)[:, None] + (2 * phiA - phi)[:, None]
+                         + (2 * hA - h)[:, None] * d - C / eps, axis=0)
+        phi, h = phiA, hA
+    return phiA, psi, hA, -sweeps
