@@ -76,4 +76,3 @@ def test_price_bounds(eps, expected):
     lower, upper = price_bounds(x, y, np.full(2, .5), np.full(4, .25), eps, tol=1e-12)
     np.testing.assert_allclose((lower, upper), (expected, 2.), atol=1e-9, rtol=0)
     assert lower <= 4 / 3 + 1e-12 and upper >= 2 - 1e-12
-
