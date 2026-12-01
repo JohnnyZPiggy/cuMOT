@@ -13,10 +13,10 @@ def _pairs(X, Y, LM, LN, P, Q, H, MASS, MOM, M: tl.constexpr, N: tl.constexpr,
     index = tl.program_id(0)
     k = tl.arange(0, B)
     if ROW:
-        i, j, valid = index, k, k < N
+        i, j, valid = index + tl.zeros((B,), tl.int32), k, k < N
         weight = tl.load(LN + j, valid, other=0)
     else:
-        i, j, valid = k, index, k < M
+        i, j, valid = k, index + tl.zeros((B,), tl.int32), k < M
         weight = tl.load(LM + i, valid, other=0)
     d = tl.load(Y + j, valid, other=0) - tl.load(X + i, valid, other=0)
     c = SCALE * (d * d if COST else tl.abs(d))
