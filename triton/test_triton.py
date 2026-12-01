@@ -7,7 +7,8 @@ torch = pytest.importorskip('torch')
 if not torch.cuda.is_available():
     pytest.skip('No CUDA GPU', allow_module_level=True)
 
-from cumot_triton import k1, k4, sista
+from cumot_triton import k1, k4, sista, k3, price_bounds
+from reference.certify import k3_bounds
 from reference.mot import residuals, dual_value, scaled_residuals
 
 
@@ -61,3 +62,17 @@ def test_nonconvergence():
     *_, info = sista(x, y, np.full(2, .5), np.full(4, .25), .1,
                      max_sweeps=1, tol=1e-14)
     assert not info['converged'] and info['sweeps'] == 1
+
+def test_k3(state):
+    x, y, mu, nu, phi, _, h = state
+    A, H = .1 * phi, .1 * h
+    expected = k3_bounds(x, y, mu, nu, np.abs(y - x[:, None]), A, H)
+    np.testing.assert_allclose(k3(x, y, mu, nu, A, H), expected, atol=1e-11, rtol=0)
+
+
+@pytest.mark.parametrize('eps,expected', [(.5, 1.2691103506469499), (.1, 1.3217808481871771)])
+def test_price_bounds(eps, expected):
+    x, y = np.array([-1., 1.]), np.array([-3., -1., 1., 3.])
+    lower, upper = price_bounds(x, y, np.full(2, .5), np.full(4, .25), eps, tol=1e-12)
+    np.testing.assert_allclose((lower, upper), (expected, 2.), atol=1e-9, rtol=0)
+    assert lower <= 4 / 3 + 1e-12 and upper >= 2 - 1e-12
