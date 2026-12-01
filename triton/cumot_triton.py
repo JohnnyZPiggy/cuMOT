@@ -116,7 +116,38 @@ def cost_scale(x, y, cost):
     return max(y.max() - x.min(), x.max() - y.min()) ** (1 if cost == 0 else 2)
 
 
-def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10):
+@triton.jit
+def _price_transform(X, Y, A, H, LO, HI, M: tl.constexpr, COST: tl.constexpr,
+                     SCALE: tl.constexpr, B: tl.constexpr):
+    j, i = tl.program_id(0), tl.arange(0, B)
+    d = tl.load(Y + j) - tl.load(X + i, i < M, other=0)
+    t = SCALE * (d*d if COST else tl.abs(d)) - tl.load(A + i, i < M, other=0)
+    t -= tl.load(H + i, i < M, other=0) * d
+    tl.store(LO + j, tl.min(tl.where(i < M, t, float('inf')), 0))
+    tl.store(HI + j, tl.max(tl.where(i < M, t, -float('inf')), 0))
+
+
+def k3(x, y, mu, nu, A, H, cost=0, cost_scale=1.):
+    x, y, mu, nu, A, H = [np.ascontiguousarray(v, dtype=np.float64) for v in (x, y, mu, nu, A, H)]
+    m, n = len(x), len(y)
+    if any(a.shape != (s,) for a, s in zip((x, y, mu, nu, A, H), (m, n, m, n, m, m))):
+        raise ValueError('Incompatible one-dimensional K3 arrays')
+    dx, dy, da, dh = _tensors(x, y, A, H)
+    lo, hi = [torch.empty(n, dtype=torch.float64, device='cuda') for _ in range(2)]
+    _price_transform[(n,)](dx, dy, da, dh, lo, hi, m, cost, cost_scale,
+                           triton.next_power_of_2(m), enable_fp_fusion=False)
+    return mu @ A + nu @ lo.cpu().numpy(), mu @ A + nu @ hi.cpu().numpy()
+
+
+def price_bounds(x, y, mu, nu, eps, cost=0, **sista_kwargs):
+    phi, _, h, _ = sista(x, y, mu, nu, eps, cost, sense=1, **sista_kwargs)
+    lower = k3(x, y, mu, nu, eps * phi, eps * h, cost)[0]
+    phi, _, h, _ = sista(x, y, mu, nu, eps, cost, sense=-1, **sista_kwargs)
+    upper = k3(x, y, mu, nu, -eps * phi, -eps * h, cost)[1]
+    return lower, upper
+
+
+def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10, sense=1):
     x, y, mu, nu = [np.ascontiguousarray(a, dtype=np.float64) for a in (x, y, mu, nu)]
     m, n = len(x), len(y)
     if any(a.shape != (s,) for a, s in zip((x, y, mu, nu), (m, n, m, n))):
@@ -134,11 +165,11 @@ def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10
     while True:
         if sweeps < max_sweeps:
             for row in (False, True):
-                _pass(state, *buffers[:3], cost, spread ** (cost + 1) / scale, eps / scale, row, update=True)
+                _pass(state, *buffers[:3], cost, sense * spread ** (cost + 1) / scale, eps / scale, row, update=True)
             sweeps += 1
             if sweeps % check_every and sweeps < max_sweeps:
                 continue
-        out = _audit(state, dm, dn, buffers, cost, spread ** (cost + 1) / scale, eps / scale, diameter)
+        out = _audit(state, dm, dn, buffers, cost, sense * spread ** (cost + 1) / scale, eps / scale, diameter)
         if max(out[4:]) <= tol or sweeps >= max_sweeps:
             break
     out[2] *= spread
