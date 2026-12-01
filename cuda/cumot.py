@@ -104,7 +104,7 @@ def _solve(x, y, mu, nu, eps, cost, max_sweeps, tol, check_every, sense, newton)
     out[3] *= scale
     info = dict(zip(('r_row', 'r_col', 'r_mart', 'dual', 'e_row', 'e_col', 'e_mart', 'sweeps'), out))
     info['sweeps'] = int(info['sweeps'])
-    info['converged'] = bool(max(out[4:7]) <= tol)
+    info['converged'] = bool(np.all(np.isfinite(out[:7])) and max(out[4:7]) <= tol)
     if newton:
         info['k2_passes'] = int(out[8])
     return phi, psi, h / spread, info
