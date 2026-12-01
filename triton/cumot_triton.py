@@ -147,7 +147,57 @@ def price_bounds(x, y, mu, nu, eps, cost=0, **sista_kwargs):
     return lower, upper
 
 
+@triton.jit
+def _moments(X, Y, LN, Q, i, h, N: tl.constexpr, COST: tl.constexpr,
+             SCALE: tl.constexpr, EPS: tl.constexpr, B: tl.constexpr):
+    j = tl.arange(0, B)
+    d = tl.load(Y + j, j < N, other=0) - tl.load(X + i)
+    c = SCALE * (d*d if COST else tl.abs(d))
+    z = tl.load(LN + j, j < N, other=0) + tl.load(Q + j, j < N, other=0) + h*d - c/EPS
+    z = tl.where(j < N, z, -float('inf'))
+    top = tl.max(z, 0)
+    w = libdevice.exp(z-top)
+    total = tl.sum(w, 0)
+    g = tl.sum(w*d, 0)/total
+    v = tl.sum(w*(d-g)*(d-g), 0)/total
+    return top+libdevice.log(total), g, v
+
+
+@triton.jit
+def _newton_rows(X, Y, LN, P, Q, H, COUNTS, N: tl.constexpr, COST: tl.constexpr,
+                 SCALE: tl.constexpr, EPS: tl.constexpr, D: tl.constexpr, B: tl.constexpr):
+    i = tl.program_id(0)
+    old = tl.load(H + i)
+    f, g, v = _moments(X, Y, LN, Q, i, old, N, COST, SCALE, EPS, B)
+    chosen_h, chosen_f = old, f
+    passes = tl.full((), 1, tl.int32)
+    if (tl.abs(g) > 1e-13*D) & (v != 0):
+        q = -g/v
+        step = tl.where(q < 0, -1., 1.) * tl.minimum(tl.abs(q), 1e4)
+        k, active = 0, True
+        while (k <= 60) & active:
+            trial = old+step
+            ft, gt, vt = _moments(X, Y, LN, Q, i, trial, N, COST, SCALE, EPS, B)
+            passes += 1
+            if (gt == 0) | ((gt < 0) == (g < 0)):
+                chosen_h, chosen_f, active = trial, ft, False
+            else:
+                step *= .5
+            k += 1
+    tl.store(H + i, chosen_h)
+    tl.store(P + i, -chosen_f)
+    tl.store(COUNTS + i, tl.load(COUNTS + i) + passes)
+
+
 def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10, sense=1):
+    return _solve(x, y, mu, nu, eps, cost, max_sweeps, tol, check_every, sense, False)
+
+
+def newton_sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10, sense=1):
+    return _solve(x, y, mu, nu, eps, cost, max_sweeps, tol, check_every, sense, True)
+
+
+def _solve(x, y, mu, nu, eps, cost, max_sweeps, tol, check_every, sense, newton):
     x, y, mu, nu = [np.ascontiguousarray(a, dtype=np.float64) for a in (x, y, mu, nu)]
     m, n = len(x), len(y)
     if any(a.shape != (s,) for a, s in zip((x, y, mu, nu), (m, n, m, n))):
@@ -161,11 +211,17 @@ def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10
     state = _tensors(xn, yn, np.log(mu), np.log(nu), np.zeros(m), np.zeros(n), np.zeros(m))
     dm, dn = _tensors(mu, nu)
     buffers = _buffers(m, n)
+    counts = _tensors(np.zeros(m))[0] if newton else None
     sweeps = 0
     while True:
         if sweeps < max_sweeps:
             for row in (False, True):
-                _pass(state, *buffers[:3], cost, sense * spread ** (cost + 1) / scale, eps / scale, row, update=True)
+                if row and newton:
+                    _newton_rows[(m,)](state[0], state[1], state[3], *state[4:], counts, n, cost,
+                                       sense * spread ** (cost+1)/scale, eps/scale, diameter,
+                                       triton.next_power_of_2(n), enable_fp_fusion=False)
+                else:
+                    _pass(state, *buffers[:3], cost, sense * spread ** (cost + 1) / scale, eps / scale, row, update=True)
             sweeps += 1
             if sweeps % check_every and sweeps < max_sweeps:
                 continue
@@ -176,5 +232,7 @@ def sista(x, y, mu, nu, eps, cost=0, max_sweeps=10000, tol=1e-10, check_every=10
     out[3] *= scale
     info = dict(zip(('r_row', 'r_col', 'r_mart', 'dual', 'e_row', 'e_col', 'e_mart'), out))
     info.update(sweeps=sweeps, converged=bool(max(out[4:]) <= tol))
+    if newton:
+        info['k2_passes'] = int(counts.cpu().numpy().sum())
     phi, psi, h = [a.cpu().numpy() for a in state[4:]]
     return phi, psi, h / spread, info

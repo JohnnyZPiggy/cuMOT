@@ -76,3 +76,38 @@ def test_price_bounds(eps, expected):
     lower, upper = price_bounds(x, y, np.full(2, .5), np.full(4, .25), eps, tol=1e-12)
     np.testing.assert_allclose((lower, upper), (expected, 2.), atol=1e-9, rtol=0)
     assert lower <= 4 / 3 + 1e-12 and upper >= 2 - 1e-12
+
+
+from cumot_triton import newton_sista
+from reference.mot import newton_sista as reference_newton
+
+
+@pytest.mark.parametrize('eps,expected', [(.5, 1.507525950129514), (.1, 1.3708222787009081)])
+def test_newton_f4(eps, expected):
+    x, y, mu, nu = np.array([-1., 1.]), np.array([-3., -1., 1., 3.]), np.full(2, .5), np.full(4, .25)
+    phi, psi, h, info = newton_sista(x, y, mu, nu, eps, tol=1e-12)
+    assert info['converged'] and abs(info['dual'] - expected) <= 1e-9
+    assert max(scaled_residuals(x, y, mu, nu, np.abs(y-x[:, None]), eps, phi, psi, h)) <= 1e-12
+
+
+def test_newton_small_eps():
+    import subprocess, time, warnings
+    subprocess.run(['make', '-C', 'cuda'], check=True, capture_output=True)
+    from cuda.cumot import newton_sista as cuda_newton
+    rng = np.random.default_rng(0)
+    x, y = np.sort(rng.uniform(-.35, .35, 64)), np.linspace(-1., 1., 96)
+    x -= x.mean()
+    mu, nu, C = np.full(64, 1/64), np.full(96, 1/96), np.abs(y-x[:, None])
+    *_, info = newton_sista(x, y, mu, nu, .02, tol=1e-11)
+    *_, baseline = cuda_newton(x, y, mu, nu, .02, tol=1e-11)
+    ref = reference_newton(x, y, mu, nu, C, .02, 10000, tol=1e-13)
+    assert info['converged'] and abs(info['dual'] - dual_value(x, y, mu, nu, C, .02, *ref)) <= 1e-9
+    assert abs(info['sweeps'] - baseline['sweeps']) <= .1 * baseline['sweeps']
+    # Preserve the dispatched timing in the unchanged driver's pytest artifact.
+    x, y = np.linspace(-.4, .4, 4096), np.linspace(-1., 1., 4096)
+    mu = np.full(4096, 1/4096)
+    newton_sista(x, y, mu, mu, .1, tol=1e-10)
+    start = time.perf_counter()
+    *_, measured = newton_sista(x, y, mu, mu, .1, tol=1e-10)
+    warnings.warn('K2_TRITON_4096_eps0.1_tol1e-10 ' + repr(dict(seconds=time.perf_counter()-start, **measured))
+                  + f" small_eps_sweeps={info['sweeps']}/{baseline['sweeps']} (Triton/CUDA)", UserWarning)
