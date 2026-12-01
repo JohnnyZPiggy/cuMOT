@@ -51,7 +51,6 @@ for n in (256, 1024, 2048):
     cols = sparse.kron(np.ones((1, n)), sparse.eye(n), format='csr')
     A = sparse.vstack((rows, cols, rows.multiply(d.ravel())), format='csr')
     b = np.r_[mu, mu, np.zeros(n)]
-    bounds, records = [], []
     for sense in (1, -1):
         model = lp.DataModel()
         model.set_csr_constraint_matrix(A.data, A.indices.astype(np.int32), A.indptr.astype(np.int32))
