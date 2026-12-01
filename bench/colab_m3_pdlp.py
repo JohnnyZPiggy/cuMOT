@@ -6,11 +6,19 @@ import subprocess
 import sys
 import time
 import traceback
+import importlib.util
 
-pip = subprocess.run([sys.executable, '-m', 'pip', 'install', 'cuopt-cu12',
+install_spec = 'cuopt-cu13==26.6.*'
+pip = subprocess.run([sys.executable, '-m', 'pip', 'install', install_spec,
                       '--extra-index-url=https://pypi.nvidia.com'], capture_output=True, text=True)
+attempts = [dict(spec=install_spec, exit=pip.returncode, tail=(pip.stdout+pip.stderr).splitlines()[-20:])]
+if pip.returncode:
+    install_spec = 'cuopt-cu13'
+    pip = subprocess.run([sys.executable, '-m', 'pip', 'install', install_spec,
+                          '--extra-index-url=https://pypi.nvidia.com'], capture_output=True, text=True)
+    attempts.append(dict(spec=install_spec, exit=pip.returncode, tail=(pip.stdout+pip.stderr).splitlines()[-20:]))
 result = dict(source_sha=os.environ['SAE_CANDIDATE_SHA'], status='BLOCKED', error='PACKAGE_UNAVAILABLE',
-              pip_exit=pip.returncode, pip_tail=(pip.stdout+pip.stderr).splitlines()[-20:],
+              pip_exit=pip.returncode, pip_attempts=attempts, installed_spec=install_spec if not pip.returncode else None,
               device_observed=json.loads(os.environ['SAE_DEVICE_OBSERVED']), cells=[])
 artifact = Path('/content/cumot-m3-pdlp.json')
 if pip.returncode:
@@ -30,10 +38,12 @@ subprocess.run(['git', 'clone', 'https://github.com/JohnnyZPiggy/cuMOT', str(roo
 subprocess.run(['git', '-C', str(root), 'checkout', result['source_sha']], check=True)
 subprocess.run(['make', '-C', 'cuda'], cwd=root, check=True)
 sys.path.insert(0, str(root))
-from cuda.cumot import newton_sista, k3
+spec = importlib.util.spec_from_file_location('cumot_cuda', root/'cuda'/'cumot.py')
+cm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cm)
 from reference.mot import lp_value
 
-result.update(status='FAIL', error=None, cuopt=version('cuopt-cu12'), python=sys.version,
+result.update(status='FAIL', error=None, cuopt=version('cuopt-cu13'), python=sys.version,
               packages={p: version(p) for p in ('numpy', 'scipy')},
               nvcc=subprocess.run(['nvcc', '--version'], capture_output=True, text=True).stdout)
 settings = lp.SolverSettings()
@@ -75,8 +85,8 @@ for n in (256, 1024, 2048):
         if status == 'Optimal':
             passed &= record['primal_residual'] <= 1e-6
         start = time.perf_counter()
-        phi, _, h, info = newton_sista(x, y, mu, mu, .005, sense=sense, tol=1e-10, max_sweeps=20000)
-        lower, upper = k3(x, y, mu, mu, sense*.005*phi, sense*.005*h)
+        phi, _, h, info = cm.newton_sista(x, y, mu, mu, .005, sense=sense, tol=1e-10, max_sweeps=20000)
+        lower, upper = cm.k3(x, y, mu, mu, sense*.005*phi, sense*.005*h)
         bound = lower if sense == 1 else upper
         record['cumot'] = dict(bound=bound, sweeps=info['sweeps'], converged=info['converged'],
                                seconds=time.perf_counter()-start)
