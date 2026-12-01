@@ -1,7 +1,7 @@
 import json
 import os
 from pathlib import Path
-from importlib.metadata import version, PackageNotFoundError
+from importlib.metadata import version
 import subprocess
 import sys
 
@@ -9,8 +9,11 @@ sha = os.environ['SAE_CANDIDATE_SHA']
 root = Path('/content/cumot')
 subprocess.run(['git', 'clone', 'https://github.com/JohnnyZPiggy/cuMOT', str(root)], check=True)
 subprocess.run(['git', '-C', str(root), 'checkout', sha], check=True)
-tests = subprocess.run([sys.executable, '-m', 'pytest', '-q', 'triton/test_triton.py', 'reference'],
-                       cwd=root, capture_output=True, text=True)
+try:
+    tests = subprocess.run([sys.executable, '-m', 'pytest', '-v', 'triton/test_triton.py', 'reference'],
+                           cwd=root, capture_output=True, text=True, timeout=600)
+except subprocess.TimeoutExpired as e:
+    tests = subprocess.CompletedProcess(e.cmd, -1, (e.stdout or b'').decode(), 'PYTEST_TIMEOUT')
 timing = '''import time, statistics
 import numpy as np
 import sys
@@ -28,13 +31,13 @@ print(statistics.median(times))
 seconds = None
 passed = tests.returncode == 0
 if passed:
-    run = subprocess.run([sys.executable, '-c', timing], cwd=root, capture_output=True, text=True, check=True)
-    seconds = float(run.stdout.strip())
-    print(f'm=n=4096 eps=0.1 sweeps=200 median_of_3_seconds={seconds}')
-try:
-    triton = version('triton')
-except PackageNotFoundError:
-    triton = 'NOT_INSTALLED'
+    try:
+        run = subprocess.run([sys.executable, '-c', timing], cwd=root, capture_output=True, text=True, timeout=600)
+        passed = run.returncode == 0
+        seconds = float(run.stdout.strip()) if passed else None
+    except subprocess.TimeoutExpired:
+        passed = False
+triton = version('triton')
 result = dict(source_sha=sha, status='PASS' if passed else 'FAIL', triton=triton,
               python=sys.version, packages={p: version(p) for p in ('numpy', 'scipy', 'pytest', 'torch')},
               device_observed=json.loads(os.environ['SAE_DEVICE_OBSERVED']),
